@@ -1,7 +1,11 @@
+const express = require("express");
+const cors = require("cors");
 const orchestratorRoutes = require("./routes/orchestrator.routes");
 
-function app(req, res) {
-    orchestratorRoutes(req, res);
-}
+const app = express();
+
+app.use(cors());
+app.use(express.json());
+app.use("/", orchestratorRoutes);
 
 module.exports = app;

@@ -1,7 +1,61 @@
+
 const crypto = require("crypto");
 
-const ACQUISITION_URL = process.env.ACQUISITION_URL || "http://localhost:3001/samples";
-const PREDICTION_URL = process.env.PREDICTION_URL || "http://localhost:3002/predictions";
+const ACQUISITION_URL =
+    process.env.ACQUISITION_URL || "http://localhost:3001/samples";
+
+const PREDICTION_URL =
+    process.env.PREDICTION_URL || "http://localhost:3002/predictions";
+
+const REQUEST_TIMEOUT_MS = 10000;
+
+/**
+ * Realiza una petición a otro microservicio.
+ * Gestiona errores de conexión, respuestas HTTP y tiempos de espera.
+ */
+async function requestService(url, options, serviceName) {
+    let response;
+
+    try {
+        response = await fetch(url, {
+            ...options,
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        });
+    } catch (error) {
+        const isTimeout =
+            error.name === "TimeoutError" ||
+            error.name === "AbortError";
+
+        const serviceError = new Error(
+            isTimeout
+                ? `${serviceName}_TIMEOUT`
+                : `${serviceName}_UNAVAILABLE`
+        );
+
+        serviceError.status = isTimeout ? 504 : 502;
+        throw serviceError;
+    }
+
+    if (!response.ok) {
+        const error = new Error(
+            `${serviceName}_BAD_STATUS:${response.status}`
+        );
+
+        error.status = 502;
+        throw error;
+    }
+
+    try {
+        return await response.json();
+    } catch (error) {
+        const serviceError = new Error(
+            `${serviceName}_INVALID_JSON`
+        );
+
+        serviceError.status = 502;
+        throw serviceError;
+    }
+}
 
 /**
  * Llama a acquisition-service (POST /samples)
@@ -15,19 +69,15 @@ async function fetchAcquisition(correlationId) {
         "x-correlation-id": correlationId
     };
 
-    const response = await fetch(url, {
-        method: "POST",
-        headers: headers,
-        body: JSON.stringify({})
-    });
-
-    if (!response.ok) {
-        const error = new Error(`ACQUISITION_BAD_STATUS:${response.status}`);
-        error.status = 502;
-        throw error;
-    }
-
-    const json = await response.json();
+    const json = await requestService(
+        url,
+        {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify({})
+        },
+        "ACQUISITION"
+    );
 
     if (!json?.dataId || !Array.isArray(json?.features)) {
         const error = new Error("ACQUISITION_INVALID_RESULT");
@@ -42,7 +92,7 @@ async function fetchAcquisition(correlationId) {
 }
 
 /**
- * Llama a prediction-service (POST /predictions) con las features
+ * Llama a prediction-service (POST /predictions)
  * y devuelve { predictionId, prediction, timestamp }.
  */
 async function fetchPrediction(features, meta, correlationId) {
@@ -58,19 +108,15 @@ async function fetchPrediction(features, meta, correlationId) {
         meta: meta
     };
 
-    const response = await fetch(url, {
-        method: "POST",
-        headers: headers,
-        body: JSON.stringify(body)
-    });
-
-    if (!response.ok) {
-        const error = new Error(`PREDICTION_BAD_STATUS:${response.status}`);
-        error.status = 502;
-        throw error;
-    }
-
-    const json = await response.json();
+    const json = await requestService(
+        url,
+        {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify(body)
+        },
+        "PREDICTION"
+    );
 
     if (!json?.predictionId || typeof json?.prediction !== "number") {
         const error = new Error("PREDICTION_INVALID_RESULT");
